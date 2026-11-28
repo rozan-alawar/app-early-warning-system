@@ -56,7 +56,13 @@ Optional – to use Gemini locally, copy `.streamlit/secrets.toml.example` to
 ## Project files
 
 ```
-app.py                         # the whole Streamlit application
+app.py                         # main page (run this) - the Streamlit interface, step by step
+config.py                      # constants: critical words + feature names
+scraper.py                     # search Google Play + download reviews
+features.py                    # clean text + feature engineering + target
+model.py                       # train & compare LogisticRegression vs RandomForest
+report.py                      # Gemini executive report + offline fallback
+ui.py                          # reusable UI pieces (app cards with icons)
 requirements.txt               # libraries to install
 README.md                      # this file
 proposal.md                    # freelance proposal (Upwork / Mostaql)
