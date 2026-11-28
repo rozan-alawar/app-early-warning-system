@@ -31,6 +31,17 @@ from sklearn.model_selection import train_test_split
 
 st.set_page_config(page_title="App Early Warning System", page_icon="🚨", layout="wide")
 
+# Small CSS fix: if the browser is in Arabic (right-to-left), Streamlit draws the slider
+# knob on the wrong side. We force all sliders to be left-to-right.
+st.markdown(
+    """
+    <style>
+    [data-testid="stSlider"], [data-baseweb="slider"] { direction: ltr !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("🚨 Mobile App Early Warning & Competitor Intelligence")
 st.markdown(
     "Search any app on **Google Play**, pick your competitors, and the system will "
