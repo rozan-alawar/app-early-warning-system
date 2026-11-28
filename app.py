@@ -38,6 +38,13 @@ st.markdown(
     "and write an **AI executive report**."
 )
 
+# The 5 steps of the journey, shown as small boxes under the title
+steps = ["🔍 Search", "📥 Scrape", "🤖 Train", "🥊 Compare", "📝 Report"]
+step_columns = st.columns(len(steps))
+for column, step in zip(step_columns, steps):
+    with column, st.container(border=True):
+        st.markdown(f"**{step}**")
+
 # Words that usually mean a serious technical problem (English + Arabic)
 CRITICAL_WORDS = [
     "crash", "crashes", "bug", "error", "freeze", "stuck", "slow", "not working",
@@ -58,7 +65,11 @@ FEATURE_COLUMNS = [
 # Streamlit re-runs the whole file after every click,
 # so we keep our results in st.session_state to not lose them.
 if "app_pool" not in st.session_state:
-    st.session_state["app_pool"] = {}      # {"Talabat (com.talabat)": "com.talabat", ...}
+    st.session_state["app_pool"] = {}      # {"Talabat (com.talabat)": {"title":..., "appId":..., "icon":...}, ...}
+if "last_search" not in st.session_state:
+    st.session_state["last_search"] = []   # results of the last search (to show as cards)
+if "icons" not in st.session_state:
+    st.session_state["icons"] = {}         # {"Talabat": "https://...icon.png", ...}
 if "data" not in st.session_state:
     st.session_state["data"] = None        # cleaned reviews table
 if "report" not in st.session_state:
@@ -103,8 +114,30 @@ def search_apps(query, lang, country, n_hits=10):
             "appId": item["appId"],
             "score": item.get("score"),
             "installs": item.get("installs", ""),
+            "icon": item.get("icon"),      # link to the app icon image
         })
     return apps
+
+
+def show_app_cards(apps, tags=None, per_row=5):
+    """
+    Show apps as small cards: icon + name + rating.
+    tags (optional) = a small text under each card, e.g. "🏠 Our app".
+    """
+    for start in range(0, len(apps), per_row):
+        columns = st.columns(per_row)
+        row_apps = apps[start:start + per_row]
+        for j, (column, app) in enumerate(zip(columns, row_apps)):
+            with column, st.container(border=True):
+                if app.get("icon"):
+                    st.image(app["icon"], width=56)
+                st.markdown(f"**{app['title']}**")
+                if app.get("score"):
+                    st.caption(f"⭐ {app['score']:.1f}  ·  {app.get('installs', '')}")
+                else:
+                    st.caption(f"No rating  ·  {app.get('installs', '')}")
+                if tags is not None:
+                    st.markdown(tags[start + j])
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -343,6 +376,8 @@ st.sidebar.caption("Examples: us, ae, sa, eg, jo")
 
 if st.sidebar.button("🗑️ Reset everything"):
     st.session_state["app_pool"] = {}
+    st.session_state["last_search"] = []
+    st.session_state["icons"] = {}
     st.session_state["data"] = None
     st.session_state["report"] = None
     st.rerun()
@@ -374,19 +409,33 @@ if search_clicked:
             else:
                 for app in found:
                     label = f"{app['title']} ({app['appId']})"
-                    st.session_state["app_pool"][label] = app["appId"]
-                st.success(f"Found {len(found)} apps.")
-                st.dataframe(pd.DataFrame(found), width="stretch", hide_index=True)
+                    st.session_state["app_pool"][label] = app
+                st.session_state["last_search"] = found
         except Exception as exc:
             st.error(f"Search failed: {exc}")
+
+# Show the last search results as cards (they stay visible after other clicks)
+if len(st.session_state["last_search"]) > 0:
+    with st.expander(f"📱 Last search results ({len(st.session_state['last_search'])} apps)", expanded=True):
+        show_app_cards(st.session_state["last_search"])
 
 pool = st.session_state["app_pool"]
 
 if len(pool) > 0:
     labels = list(pool.keys())
-    main_label = st.selectbox("🏠 Our app (main app)", labels)
-    competitor_options = [label for label in labels if label != main_label]
-    competitor_labels = st.multiselect("🥊 Competitors (choose 2 to 4)", competitor_options, max_selections=4)
+    pick1, pick2 = st.columns(2)
+    with pick1:
+        main_label = st.selectbox("🏠 Our app (main app)", labels)
+    with pick2:
+        competitor_options = [label for label in labels if label != main_label]
+        competitor_labels = st.multiselect("🥊 Competitors (choose 2 to 4)", competitor_options, max_selections=4)
+
+    # Preview of the chosen apps with their icons
+    chosen_apps = [pool[main_label]] + [pool[label] for label in competitor_labels]
+    chosen_tags = ["🏠 **Our app**"] + ["🥊 Competitor"] * len(competitor_labels)
+    st.markdown("##### Your selection")
+    show_app_cards(chosen_apps, tags=chosen_tags)
+
     # number_input instead of slider: the slider knob was drawn in the wrong place in some browsers
     review_count = st.number_input("Number of reviews per app (50 - 1000)", min_value=50, max_value=1000, value=200, step=50)
 
@@ -399,10 +448,10 @@ if len(pool) > 0:
             progress = st.progress(0, text="Starting...")
 
             for i, label in enumerate(all_labels):
-                app_name = label.split(" (")[0]
+                app_name = pool[label]["title"]
                 progress.progress(i / len(all_labels), text=f"Fetching reviews for {app_name}...")
                 try:
-                    table = fetch_reviews(pool[label], app_name, review_count, lang, country)
+                    table = fetch_reviews(pool[label]["appId"], app_name, review_count, lang, country)
                 except Exception as exc:
                     st.warning(f"Could not fetch {app_name}: {exc}")
                     continue
@@ -418,8 +467,10 @@ if len(pool) > 0:
             else:
                 merged = pd.concat(all_tables, ignore_index=True)
                 st.session_state["data"] = build_features(merged)
-                st.session_state["main_app"] = main_label.split(" (")[0]
+                st.session_state["main_app"] = pool[main_label]["title"]
                 st.session_state["report"] = None
+                # Remember each app's icon to show it in the dashboard
+                st.session_state["icons"] = {pool[label]["title"]: pool[label]["icon"] for label in all_labels}
                 st.success(f"Downloaded {len(merged)} reviews from {len(all_tables)} apps.")
 else:
     st.info("Start by searching for your app, then search for your competitors.")
@@ -512,14 +563,20 @@ summary["critical_rate"] = summary["critical_rate"] * 100
 
 main_row = summary[summary["app_name"] == main_app].iloc[0]
 
-# One metric card per app. Delta = difference compared to our app.
+# Put our app first, then the competitors
+summary = pd.concat([summary[summary["app_name"] == main_app], summary[summary["app_name"] != main_app]])
+
+# One metric card per app (with its icon). Delta = difference compared to our app.
 cards = st.columns(len(summary))
 for column, (_, row) in zip(cards, summary.iterrows()):
-    with column:
+    with column, st.container(border=True):
         is_main = row["app_name"] == main_app
-        title = f"🏠 {row['app_name']}" if is_main else row["app_name"]
+        icon = st.session_state["icons"].get(row["app_name"])
+        if icon:
+            st.image(icon, width=48)
+        st.markdown("🏠 **Our app**" if is_main else "🥊 Competitor")
         st.metric(
-            title,
+            row["app_name"],
             f"{row['avg_rating']:.2f} ★",
             delta=None if is_main else f"{row['avg_rating'] - main_row['avg_rating']:+.2f} vs us",
         )
