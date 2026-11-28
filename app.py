@@ -309,7 +309,7 @@ def generate_report(summary_text, summary_df, main_app, df):
     if api_key:
         try:
             from google import genai
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"timeout": 60000})   # 60 seconds max
             prompt = (
                 "You are a senior mobile product analyst. Based on these Google Play review statistics:\n\n"
                 f"{summary_text}\n\n"
@@ -318,8 +318,16 @@ def generate_report(summary_text, summary_df, main_app, df):
                 "2) Top 3 development priorities for our app.\n"
                 "3) Overall risk level (Low / Medium / High) with one sentence of justification."
             )
-            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-            return "AI EXECUTIVE REPORT (Gemini 2.5 Flash)\n" + "=" * 40 + "\n\n" + resp.text
+            # Gemini 2.5 Flash first (project requirement). Google closed it for some new keys,
+            # so if it fails we try a newer Flash model.
+            last_error = None
+            for model_name in ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.8-flash"]:
+                try:
+                    resp = client.models.generate_content(model=model_name, contents=prompt)
+                    return f"AI EXECUTIVE REPORT ({model_name})\n" + "=" * 40 + "\n\n" + resp.text
+                except Exception as exc:
+                    last_error = exc
+            st.warning(f"Gemini is not available right now ({last_error}). Using the offline report instead.")
         except Exception as exc:
             st.warning(f"Gemini is not available right now ({exc}). Using the offline report instead.")
     return offline_report(summary_df, main_app, df)
@@ -614,7 +622,8 @@ if st.button("📝 Generate executive report"):
     st.session_state["report"] = report_text
 
 if st.session_state["report"]:
-    st.text_area("Report", st.session_state["report"], height=350)
+    with st.container(border=True):
+        st.markdown(st.session_state["report"])
 
 d1, d2 = st.columns(2)
 with d1:
