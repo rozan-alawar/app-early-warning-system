@@ -4,7 +4,7 @@ A Streamlit web app that lets a product manager search **any app on Google Play*
 **2–4 competitors**, scrape their latest reviews live, train machine-learning models that detect
 **critical complaints**, and generate an **AI executive report** with Gemini 2.5 Flash.
 
-**Live app:** `https://<your-app-name>.streamlit.app` (put your Streamlit Cloud link here)
+**Live app:** https://app-early-warning.streamlit.app
 
 ## How it works
 
@@ -68,4 +68,5 @@ proposal.md                    # freelance proposal (Upwork / Mostaql)
 - App with **no reviews** for the chosen language/country → skipped with a warning.
 - Empty review text → removed during cleaning; duplicates removed by `reviewId`.
 - Only one class (all good or all bad reviews) or fewer than 30 reviews → training is stopped with a clear message.
+- Gemini 2.5 Flash is tried first; Google closed it for new API keys, so the app automatically falls back to `gemini-3.5-flash` / `gemini-3.8-flash` (the report header shows which model wrote it).
 - No Gemini key or Gemini error → offline rule-based report is used, so the demo never breaks.
