@@ -31,17 +31,6 @@ from sklearn.model_selection import train_test_split
 
 st.set_page_config(page_title="App Early Warning System", page_icon="🚨", layout="wide")
 
-# Small CSS fix: if the browser is in Arabic (right-to-left), Streamlit draws the slider
-# knob on the wrong side. We force all sliders to be left-to-right.
-st.markdown(
-    """
-    <style>
-    [data-testid="stSlider"], [data-baseweb="slider"] { direction: ltr !important; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
 st.title("🚨 Mobile App Early Warning & Competitor Intelligence")
 st.markdown(
     "Search any app on **Google Play**, pick your competitors, and the system will "
@@ -398,7 +387,8 @@ if len(pool) > 0:
     main_label = st.selectbox("🏠 Our app (main app)", labels)
     competitor_options = [label for label in labels if label != main_label]
     competitor_labels = st.multiselect("🥊 Competitors (choose 2 to 4)", competitor_options, max_selections=4)
-    review_count = st.slider("Number of reviews per app", min_value=50, max_value=1000, value=200, step=50)
+    # number_input instead of slider: the slider knob was drawn in the wrong place in some browsers
+    review_count = st.number_input("Number of reviews per app (50 - 1000)", min_value=50, max_value=1000, value=200, step=50)
 
     if st.button("🚀 Fetch reviews & analyze", type="primary"):
         if len(competitor_labels) < 2:
@@ -569,7 +559,7 @@ with st.form("triage_form"):
     with f2:
         new_app = st.selectbox("App", summary["app_name"].tolist())
         new_likes = st.number_input("Thumbs up", min_value=0, max_value=10000, value=0)
-        new_hour = st.slider("Hour posted", 0, 23, 12)
+        new_hour = st.number_input("Hour posted (0 - 23)", min_value=0, max_value=23, value=12, step=1)
     submitted = st.form_submit_button("Check risk")
 
 if submitted:
