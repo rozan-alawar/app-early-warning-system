@@ -25,6 +25,8 @@ Run:
     streamlit run app.py
 """
 
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -33,23 +35,12 @@ from features import build_features, clean_text, count_critical_words, make_mode
 from model import train_and_compare
 from report import build_summary_text, generate_report, get_api_key
 from scraper import fetch_reviews, search_apps
+import ui
 from ui import show_app_cards
 
 st.set_page_config(page_title="App Early Warning System", page_icon="🚨", layout="wide")
 
-st.title("🚨 Mobile App Early Warning & Competitor Intelligence")
-st.markdown(
-    "Search any app on **Google Play**, pick your competitors, and the system will "
-    "**scrape live reviews**, **train ML models** to detect critical complaints, "
-    "and write an **AI executive report**."
-)
-
-# The 5 steps of the journey, shown as small boxes under the title
-steps = ["🔍 Search", "📥 Scrape", "🤖 Train", "🥊 Compare", "📝 Report"]
-step_columns = st.columns(len(steps))
-for column, step in zip(step_columns, steps):
-    with column, st.container(border=True):
-        st.markdown(f"**{step}**")
+ui.inject_css()
 
 # Streamlit re-runs the whole file after every click,
 # so we keep our results in st.session_state to not lose them.
@@ -65,15 +56,25 @@ if "report" not in st.session_state:
     st.session_state["report"] = None      # executive report text
 
 
+# Which step of the journey are we on? (for the header)
+if st.session_state["data"] is not None:
+    current_step = 6
+elif len(st.session_state["app_pool"]) > 0:
+    current_step = 2
+else:
+    current_step = 1
+ui.hero(current_step)
+
+
 # =====================================================================
 # Sidebar settings
 # =====================================================================
-st.sidebar.header("⚙️ Settings")
+st.sidebar.markdown("### Settings")
 lang = st.sidebar.selectbox("Reviews language", ["en", "ar"])
 country = st.sidebar.text_input("Country code", "us")
 st.sidebar.caption("Examples: us, ae, sa, eg, jo")
 
-if st.sidebar.button("🗑️ Reset everything"):
+if st.sidebar.button("Reset everything", width="stretch"):
     st.session_state["app_pool"] = {}
     st.session_state["last_search"] = []
     st.session_state["icons"] = {}
@@ -85,8 +86,8 @@ if st.sidebar.button("🗑️ Reset everything"):
 # =====================================================================
 # 1. Live App Search & Competitor Selection
 # =====================================================================
-st.header("1️⃣ Search apps & choose competitors")
-st.caption("Search as many times as you want — every result is added to the list below.")
+ui.section(1, "Search apps & choose competitors",
+           "Search as many times as you want — every result is added to the list below.")
 
 search_col, button_col = st.columns([4, 1])
 with search_col:
@@ -94,7 +95,7 @@ with search_col:
 with button_col:
     st.write("")   # small space so the button lines up with the text box
     st.write("")
-    search_clicked = st.button("🔍 Search")
+    search_clicked = st.button("Search", width="stretch")
 
 if search_clicked:
     if query.strip() == "":
@@ -115,7 +116,7 @@ if search_clicked:
 
 # Show the last search results as cards (they stay visible after other clicks)
 if len(st.session_state["last_search"]) > 0:
-    with st.expander(f"📱 Last search results ({len(st.session_state['last_search'])} apps)", expanded=True):
+    with st.expander(f"Last search results ({len(st.session_state['last_search'])} apps)", expanded=True):
         show_app_cards(st.session_state["last_search"])
 
 pool = st.session_state["app_pool"]
@@ -124,21 +125,21 @@ if len(pool) > 0:
     labels = list(pool.keys())
     pick1, pick2 = st.columns(2)
     with pick1:
-        main_label = st.selectbox("🏠 Our app (main app)", labels)
+        main_label = st.selectbox("Our app (main app)", labels)
     with pick2:
         competitor_options = [label for label in labels if label != main_label]
-        competitor_labels = st.multiselect("🥊 Competitors (choose 2 to 4)", competitor_options, max_selections=4)
+        competitor_labels = st.multiselect("Competitors (choose 2 to 4)", competitor_options, max_selections=4)
 
     # Preview of the chosen apps with their icons
     chosen_apps = [pool[main_label]] + [pool[label] for label in competitor_labels]
-    chosen_tags = ["🏠 **Our app**"] + ["🥊 Competitor"] * len(competitor_labels)
+    chosen_tags = ["Our app"] + ["Competitor"] * len(competitor_labels)
     st.markdown("##### Your selection")
     show_app_cards(chosen_apps, tags=chosen_tags)
 
     # number_input instead of slider: the slider knob was drawn in the wrong place in some browsers
     review_count = st.number_input("Number of reviews per app (50 - 1000)", min_value=50, max_value=1000, value=200, step=50)
 
-    if st.button("🚀 Fetch reviews & analyze", type="primary"):
+    if st.button("Fetch reviews & analyze", type="primary"):
         if len(competitor_labels) < 2:
             st.error("Please choose at least 2 competitors.")
         else:
@@ -172,7 +173,7 @@ if len(pool) > 0:
                 st.session_state["icons"] = {pool[label]["title"]: pool[label]["icon"] for label in all_labels}
                 st.success(f"Downloaded {len(merged)} reviews from {len(all_tables)} apps.")
 else:
-    st.info("Start by searching for your app, then search for your competitors.")
+    ui.banner("info", "Start here", "Search for your app first, then search for your competitors.")
 
 
 # Stop here until we have data
@@ -189,26 +190,30 @@ if main_app not in df["app_name"].unique():
 # =====================================================================
 # 2. Automated Scraping & Feature Engineering
 # =====================================================================
-st.markdown("---")
-st.header("2️⃣ Clean data & engineered features")
+ui.section(2, "Clean data & engineered features",
+           "Empty and duplicate reviews removed; every review turned into numbers the model can learn from.")
 
-c1, c2, c3 = st.columns(3)
-c1.metric("Total clean reviews", len(df))
-c2.metric("Apps analyzed", df["app_name"].nunique())
-c3.metric("Critical reviews (≤ 2★)", int(df["is_critical"].sum()))
+critical_count = int(df["is_critical"].sum())
+ui.kpi_row([
+    ("Clean reviews", f"{len(df):,}", None),
+    ("Apps analyzed", df["app_name"].nunique(), None),
+    ("Critical reviews (≤ 2★)", f"{critical_count:,}", f"{critical_count / len(df):.0%} of all reviews"),
+])
+st.write("")
 
-st.dataframe(
-    df[["app_name", "score", "content"] + FEATURE_COLUMNS + ["is_critical"]].head(50),
-    width="stretch",
-    hide_index=True,
-)
+with st.expander("Preview the data (first 50 rows)"):
+    st.dataframe(
+        df[["app_name", "score", "content"] + FEATURE_COLUMNS + ["is_critical"]].head(50),
+        width="stretch",
+        hide_index=True,
+    )
 
 
 # =====================================================================
 # 3. Dynamic Model Benchmarking
 # =====================================================================
-st.markdown("---")
-st.header("3️⃣ Model benchmarking (LogisticRegression vs RandomForest)")
+ui.section(3, "Model benchmarking",
+           "Logistic Regression vs Random Forest — the model with the highest Recall wins.")
 
 # We need both classes (critical + not critical) and enough rows to train
 if df["is_critical"].nunique() < 2 or len(df) < 30:
@@ -221,37 +226,39 @@ if df["is_critical"].nunique() < 2 or len(df) < 30:
 with st.spinner("Training models..."):
     ml = train_and_compare(df)
 
+best_recall = ml["results"].loc[0, "Recall"]
+best_row = ml["results"].loc[0]
+ui.kpi_row([
+    ("Selected model", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", ml["best_name"]), "Picked automatically"),
+    ("Recall", f"{best_row['Recall']:.1%}", "Critical complaints caught"),
+    ("Precision", f"{best_row['Precision']:.1%}", "Alerts that were real"),
+    ("Accuracy", f"{best_row['Accuracy']:.1%}", "All predictions"),
+])
+
 results_show = ml["results"].copy()
 for col in ["Accuracy", "Precision", "Recall"]:
     results_show[col] = results_show[col].map(lambda v: f"{v:.1%}")
 st.dataframe(results_show, width="stretch", hide_index=True)
-
-best_recall = ml["results"].loc[0, "Recall"]
-st.success(
-    f"🏆 Selected model: **{ml['best_name']}** (highest Recall = {best_recall:.1%}). "
-    "We prefer Recall because missing a real critical complaint is more expensive than a false alarm."
-)
+ui.banner("info", f"Why {ml['best_name']}?",
+          "We prefer Recall: missing a real critical complaint (a crash, a payment bug) "
+          "costs much more than a false alarm.")
 
 m1, m2 = st.columns(2)
 for column, model_name in zip([m1, m2], ml["matrices"].keys()):
     with column:
-        st.subheader(f"Confusion Matrix — {model_name}")
-        matrix_df = pd.DataFrame(
-            ml["matrices"][model_name],
-            index=["Actual: Normal", "Actual: Critical"],
-            columns=["Predicted: Normal", "Predicted: Critical"],
-        )
-        st.dataframe(matrix_df, width="stretch")
+        with st.container(border=True):
+            ui.confusion_chart(ml["matrices"][model_name], f"Confusion matrix — {model_name}")
 
-st.subheader("Top features driving critical predictions")
-st.bar_chart(ml["importance"].head(8))
+with st.container(border=True):
+    st.markdown("#### What drives a critical prediction")
+    ui.importance_chart(ml["importance"].head(8))
 
 
 # =====================================================================
 # 4. Competitor Dashboard & Live Triage
 # =====================================================================
-st.markdown("---")
-st.header("4️⃣ Competitor dashboard")
+ui.section(4, "Competitor dashboard",
+           "Average rating and critical complaint rate of the latest reviews, our app vs the market.")
 
 summary = df.groupby("app_name").agg(
     reviews=("score", "count"),
@@ -265,49 +272,32 @@ main_row = summary[summary["app_name"] == main_app].iloc[0]
 # Put our app first, then the competitors
 summary = pd.concat([summary[summary["app_name"] == main_app], summary[summary["app_name"] != main_app]])
 
-# One metric card per app (with its icon). Delta = difference compared to our app.
-cards = st.columns(len(summary))
-for column, (_, row) in zip(cards, summary.iterrows()):
-    with column, st.container(border=True):
-        is_main = row["app_name"] == main_app
-        icon = st.session_state["icons"].get(row["app_name"])
-        if icon:
-            st.image(icon, width=48)
-        st.markdown("🏠 **Our app**" if is_main else "🥊 Competitor")
-        st.metric(
-            row["app_name"],
-            f"{row['avg_rating']:.2f} ★",
-            delta=None if is_main else f"{row['avg_rating'] - main_row['avg_rating']:+.2f} vs us",
-        )
-        st.metric(
-            "Critical rate",
-            f"{row['critical_rate']:.1f}%",
-            delta=None if is_main else f"{row['critical_rate'] - main_row['critical_rate']:+.1f}% vs us",
-            delta_color="inverse",   # more complaints = red
-        )
-
-ch1, ch2 = st.columns(2)
-with ch1:
-    st.subheader("Average rating ★")
-    st.bar_chart(summary.set_index("app_name")["avg_rating"])
-with ch2:
-    st.subheader("Critical complaints (%)")
-    st.bar_chart(summary.set_index("app_name")["critical_rate"])
-
-# Alert message for the manager
+# Alert message for the manager (shown first: it is the main message)
 competitors_rate = summary[summary["app_name"] != main_app]["critical_rate"].mean()
 if main_row["critical_rate"] > competitors_rate:
-    st.error(
-        f"⚠️ Alert: our critical complaint rate ({main_row['critical_rate']:.1f}%) is higher than "
-        f"the competitors average ({competitors_rate:.1f}%)."
-    )
+    ui.banner("alert", "Early warning: we are behind the market",
+              f"Our critical complaint rate is {main_row['critical_rate']:.1f}% vs a competitors "
+              f"average of {competitors_rate:.1f}%.")
 else:
-    st.success(
-        f"✅ Our critical complaint rate ({main_row['critical_rate']:.1f}%) is better than "
-        f"the competitors average ({competitors_rate:.1f}%)."
-    )
+    ui.banner("good", "We are ahead of the market",
+              f"Our critical complaint rate is {main_row['critical_rate']:.1f}% vs a competitors "
+              f"average of {competitors_rate:.1f}%.")
 
-st.subheader("🔮 Live triage: test a new review")
+# One card per app (with its icon). Deltas = difference compared to our app.
+cards = st.columns(len(summary))
+for column, (_, row) in zip(cards, summary.iterrows()):
+    ui.competitor_card(column, row, main_row, st.session_state["icons"].get(row["app_name"]),
+                       row["app_name"] == main_app)
+
+st.write("")
+ch1, ch2 = st.columns(2)
+with ch1, st.container(border=True):
+    ui.compare_chart(summary, main_app, "avg_rating", "Average rating ★", ".2f")
+with ch2, st.container(border=True):
+    ui.compare_chart(summary, main_app, "critical_rate", "Critical complaints (%)", ".1f")
+
+st.markdown("### Live triage — test a new review")
+st.caption("Paste any new review and get its risk in one click.")
 with st.form("triage_form"):
     f1, f2 = st.columns([3, 1])
     with f1:
@@ -316,7 +306,7 @@ with st.form("triage_form"):
         new_app = st.selectbox("App", summary["app_name"].tolist())
         new_likes = st.number_input("Thumbs up", min_value=0, max_value=10000, value=0)
         new_hour = st.number_input("Hour posted (0 - 23)", min_value=0, max_value=23, value=12, step=1)
-    submitted = st.form_submit_button("Check risk")
+    submitted = st.form_submit_button("Check risk", type="primary")
 
 if submitted:
     if new_comment.strip() == "":
@@ -334,68 +324,54 @@ if submitted:
         X_new = make_model_input(new_row, ml["columns"])
         prob = ml["best_model"].predict_proba(X_new)[0][1]
 
+        if prob >= 0.7:
+            actions = ["Send to the technical team within 24 hours.",
+                       "Reply publicly on Google Play and apologize.",
+                       "Check if the same issue appears in other reviews today."]
+        elif prob >= 0.4:
+            actions = ["Add to the next sprint backlog.",
+                       "Customer support should follow up with the user."]
+        else:
+            actions = ["No urgent action. Thank the user for the feedback."]
         r1, r2 = st.columns(2)
         with r1:
-            if prob >= 0.7:
-                st.error(f"🔴 HIGH risk — probability of a critical complaint: {prob:.1%}")
-            elif prob >= 0.4:
-                st.warning(f"🟠 MEDIUM risk — probability of a critical complaint: {prob:.1%}")
-            else:
-                st.success(f"🟢 LOW risk — probability of a critical complaint: {prob:.1%}")
+            ui.risk_card(prob)
         with r2:
-            if prob >= 0.7:
-                st.info(
-                    "💡 **Recommended action:**\n\n"
-                    "- Send to the technical team within 24 hours.\n"
-                    "- Reply publicly on Google Play and apologize.\n"
-                    "- Check if the same issue appears in other reviews today."
-                )
-            elif prob >= 0.4:
-                st.info(
-                    "💡 **Recommended action:**\n\n"
-                    "- Add to the next sprint backlog.\n"
-                    "- Customer support should follow up with the user."
-                )
-            else:
-                st.info("💡 **Recommended action:**\n\n- No urgent action. Thank the user for the feedback.")
+            ui.actions_card(actions)
 
 
 # =====================================================================
 # 5. Cloud AI Executive Report & Export
 # =====================================================================
-st.markdown("---")
-st.header("5️⃣ AI executive report & export")
+ui.section(5, "AI executive report & export",
+           "Gemini turns the numbers into a short report: competitor weaknesses, our priorities, risk level.")
 
 if get_api_key():
-    st.caption("✅ Gemini API key found — the report will be written by Gemini "
+    st.caption("Gemini API key found — the report will be written by Gemini "
                "(tries 2.5 Flash first, then a newer Flash model if needed).")
 else:
-    st.caption("ℹ️ No GEMINI_API_KEY found — the report will use the offline rule engine.")
+    st.caption("No GEMINI_API_KEY found — the report will use the offline rule engine.")
 
 report_language = st.radio("Report language / لغة التقرير", ["English", "العربية"], horizontal=True)
 report_arabic = report_language == "العربية"
 
 summary_text = build_summary_text(summary, main_app, df, ml["best_name"], best_recall)
 
-if st.button("📝 Generate executive report"):
+if st.button("Generate executive report", type="primary"):
     with st.spinner("Writing the report..."):
         report_text = generate_report(summary_text, summary, main_app, df, report_arabic)
     st.session_state["report"] = report_text
 
 if st.session_state["report"]:
-    with st.container(border=True):
-        report_shown = st.session_state["report"]
-        if any("\u0600" <= ch <= "\u06FF" for ch in report_shown[:400]):
-            # Arabic text: show it right-to-left
-            st.markdown(f'<div dir="rtl" style="text-align:right">\n\n{report_shown}\n\n</div>',
-                        unsafe_allow_html=True)
-        else:
-            st.markdown(report_shown)
+    report_shown = st.session_state["report"]
+    is_arabic = any("\u0600" <= ch <= "\u06FF" for ch in report_shown[:400])
+    ui.report_box(report_shown, rtl=is_arabic)
+    st.write("")
 
 d1, d2 = st.columns(2)
 with d1:
     st.download_button(
-        "⬇️ Download report (TXT)",
+        "Download report (TXT)",
         data=st.session_state["report"] or "Generate the report first.",
         file_name="executive_report.txt",
         mime="text/plain",
@@ -403,7 +379,7 @@ with d1:
     )
 with d2:
     st.download_button(
-        "⬇️ Download clean data (CSV)",
+        "Download clean data (CSV)",
         data=df.to_csv(index=False).encode("utf-8-sig"),
         file_name="clean_reviews.csv",
         mime="text/csv",
