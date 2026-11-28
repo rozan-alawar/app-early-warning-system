@@ -9,7 +9,7 @@ import re
 import pandas as pd
 import requests
 import streamlit as st
-from google_play_scraper import Sort, reviews, search
+from google_play_scraper import Sort, app as app_details, reviews, search
 
 
 def find_featured_app_id(query, lang, country):
@@ -50,6 +50,32 @@ def search_apps(query, lang, country, n_hits=10):
             "icon": item.get("icon"),      # link to the app icon image
         })
     return apps
+
+def app_id_from_text(text):
+    """
+    Accept a Google Play link or a plain app id and return the app id.
+    e.g. "https://play.google.com/store/apps/details?id=com.talabat&hl=en" -> "com.talabat"
+    """
+    text = text.strip()
+    match = re.search(r"[?&]id=([\w\.]+)", text)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z][\w]*(\.[\w]+)+", text):
+        return text
+    return None
+
+
+def get_app_by_id(app_id, lang, country):
+    """Read one app's details from Google Play (same shape as search_apps results)."""
+    item = app_details(app_id, lang=lang, country=country)
+    return {
+        "title": item.get("title", app_id),
+        "appId": app_id,
+        "score": item.get("score"),
+        "installs": item.get("installs", ""),
+        "icon": item.get("icon"),
+    }
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_reviews(app_id, app_name, count, lang, country):

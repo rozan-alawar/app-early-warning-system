@@ -34,7 +34,7 @@ from config import FEATURE_COLUMNS
 from features import build_features, clean_text, count_critical_words, make_model_input
 from model import train_and_compare
 from report import build_summary_text, generate_report, get_api_key
-from scraper import fetch_reviews, search_apps
+from scraper import app_id_from_text, fetch_reviews, get_app_by_id, search_apps
 import ui
 from ui import show_app_cards
 
@@ -118,6 +118,31 @@ if search_clicked:
 if len(st.session_state["last_search"]) > 0:
     with st.expander(f"Last search results ({len(st.session_state['last_search'])} apps)", expanded=True):
         show_app_cards(st.session_state["last_search"])
+
+# Not in the search results? Add any app directly by its Google Play link or id
+with st.expander("Can't find an app? Add it by its Google Play link"):
+    link_col, add_col = st.columns([4, 1])
+    with link_col:
+        app_link = st.text_input(
+            "Google Play link or app id",
+            placeholder="https://play.google.com/store/apps/details?id=com.deliveroo.orderapp",
+        )
+    with add_col:
+        st.write("")
+        st.write("")
+        add_clicked = st.button("Add app", width="stretch")
+    if add_clicked:
+        app_id = app_id_from_text(app_link)
+        if app_id is None:
+            st.warning("That does not look like a Google Play link or app id (e.g. com.talabat).")
+        else:
+            try:
+                with st.spinner("Reading the app from Google Play..."):
+                    added = get_app_by_id(app_id, lang, country)
+                st.session_state["app_pool"][f"{added['title']} ({added['appId']})"] = added
+                st.success(f"Added {added['title']} — you can now choose it below.")
+            except Exception:
+                st.error(f"Could not find {app_id} on Google Play for this country. Check the link.")
 
 pool = st.session_state["app_pool"]
 
