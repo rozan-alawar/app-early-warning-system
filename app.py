@@ -300,8 +300,10 @@ def build_summary_text(summary_df, main_app, df, best_name, best_recall):
     return "\n".join(lines)
 
 
-def offline_report(summary_df, main_app, df):
+def offline_report(summary_df, main_app, df, arabic=False):
     """Simple rule-based report used when Gemini is not available."""
+    if arabic:
+        return offline_report_ar(summary_df, main_app, df)
     lines = ["EXECUTIVE REPORT (offline rule engine)", "=" * 40, ""]
     main_row = summary_df[summary_df["app_name"] == main_app].iloc[0]
     competitors = summary_df[summary_df["app_name"] != main_app]
@@ -336,7 +338,43 @@ def offline_report(summary_df, main_app, df):
     return "\n".join(lines)
 
 
-def generate_report(summary_text, summary_df, main_app, df):
+def offline_report_ar(summary_df, main_app, df):
+    """Arabic version of the rule-based report."""
+    lines = ["التقرير التنفيذي (محرك القواعد البديل)", "=" * 40, ""]
+    main_row = summary_df[summary_df["app_name"] == main_app].iloc[0]
+    competitors = summary_df[summary_df["app_name"] != main_app]
+    market_rate = competitors["critical_rate"].mean()
+
+    lines.append(f"نسبة الشكاوى الخطيرة في تطبيقنا ({main_app}): {main_row['critical_rate']:.1f}%")
+    lines.append(f"متوسط نسبة الشكاوى الخطيرة عند المنافسين: {market_rate:.1f}%")
+    lines.append("")
+
+    lines.append("1) نقاط الضعف التقنية عند المنافسين:")
+    for _, row in competitors.iterrows():
+        words = top_complaint_words(df, row["app_name"], top_n=3)
+        words_text = "، ".join(w for w, _ in words) if words else "لا يوجد نمط واضح"
+        lines.append(f"   - {row['app_name']}: {row['critical_rate']:.1f}% شكاوى خطيرة. أبرز المشاكل: {words_text}")
+    lines.append("")
+
+    lines.append("2) أولويات التطوير لتطبيقنا:")
+    our_words = top_complaint_words(df, main_app, top_n=3)
+    if len(our_words) == 0:
+        lines.append("   - لا توجد كلمات شكاوى متكررة. استمروا بالمراقبة أسبوعياً.")
+    for word, n in our_words:
+        lines.append(f"   - حل المشاكل المتعلقة بـ '{word}' (ذُكرت في {n} مراجعة خطيرة).")
+    lines.append("")
+
+    lines.append("3) مستوى الخطر:")
+    if main_row["critical_rate"] > market_rate + 5:
+        lines.append("   - خطر عالي: وضعنا أسوأ من السوق. افتحوا sprint لإصلاح عاجل هذا الأسبوع.")
+    elif main_row["critical_rate"] > market_rate:
+        lines.append("   - خطر متوسط: أسوأ من السوق بقليل. أعطوا الأولوية لأهم الأعطال في الإصدار القادم.")
+    else:
+        lines.append("   - خطر منخفض: نحن أفضل من متوسط السوق. استفيدوا من ذلك في التسويق.")
+    return "\n".join(lines)
+
+
+def generate_report(summary_text, summary_df, main_app, df, arabic=False):
     """Ask Gemini 2.5 Flash for the report; fall back to offline rules on any problem."""
     api_key = get_api_key()
     if api_key:
@@ -351,6 +389,11 @@ def generate_report(summary_text, summary_df, main_app, df):
                 "2) Top 3 development priorities for our app.\n"
                 "3) Overall risk level (Low / Medium / High) with one sentence of justification."
             )
+            if arabic:
+                prompt += (
+                    "\n\nWrite the whole report in clear Modern Standard Arabic. "
+                    "Keep app names and technical terms (like refund, login, crash) in English."
+                )
             # Gemini 2.5 Flash first (project requirement). Google closed it for some new keys,
             # so if it fails we try a newer Flash model.
             last_error = None
@@ -363,7 +406,7 @@ def generate_report(summary_text, summary_df, main_app, df):
             st.warning(f"Gemini is not available right now ({last_error}). Using the offline report instead.")
         except Exception as exc:
             st.warning(f"Gemini is not available right now ({exc}). Using the offline report instead.")
-    return offline_report(summary_df, main_app, df)
+    return offline_report(summary_df, main_app, df, arabic)
 
 
 # =====================================================================
@@ -668,20 +711,30 @@ st.markdown("---")
 st.header("5️⃣ AI executive report & export")
 
 if get_api_key():
-    st.caption("✅ Gemini API key found — the report will be written by Gemini 2.5 Flash.")
+    st.caption("✅ Gemini API key found — the report will be written by Gemini "
+               "(tries 2.5 Flash first, then a newer Flash model if needed).")
 else:
     st.caption("ℹ️ No GEMINI_API_KEY found — the report will use the offline rule engine.")
+
+report_language = st.radio("Report language / لغة التقرير", ["English", "العربية"], horizontal=True)
+report_arabic = report_language == "العربية"
 
 summary_text = build_summary_text(summary, main_app, df, ml["best_name"], best_recall)
 
 if st.button("📝 Generate executive report"):
     with st.spinner("Writing the report..."):
-        report_text = generate_report(summary_text, summary, main_app, df)
+        report_text = generate_report(summary_text, summary, main_app, df, report_arabic)
     st.session_state["report"] = report_text
 
 if st.session_state["report"]:
     with st.container(border=True):
-        st.markdown(st.session_state["report"])
+        report_shown = st.session_state["report"]
+        if any("\u0600" <= ch <= "\u06FF" for ch in report_shown[:400]):
+            # Arabic text: show it right-to-left
+            st.markdown(f'<div dir="rtl" style="text-align:right">\n\n{report_shown}\n\n</div>',
+                        unsafe_allow_html=True)
+        else:
+            st.markdown(report_shown)
 
 d1, d2 = st.columns(2)
 with d1:
